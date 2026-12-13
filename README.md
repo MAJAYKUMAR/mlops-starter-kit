@@ -1,13 +1,20 @@
 # MLOps Starter Kit
 
-A minimal, clean-room MLOps starter template: train a model with
-[MLflow](https://mlflow.org/) tracking and the Model Registry, test it
-with pytest, lint it with ruff, and deploy it with a Helm chart and a
-Terraform skeleton for EKS-style infrastructure.
+[![CI](https://github.com/MAJAYKUMAR/mlops-starter-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/MAJAYKUMAR/mlops-starter-kit/actions/workflows/ci.yml)
 
-Everything here is written from scratch as a learning template. It uses
-only public example data (the Iris dataset) and placeholder values — no
-real infrastructure, credentials, or production details.
+A clean-room MLOps platform template covering the full model
+lifecycle: train with [MLflow](https://mlflow.org/) tracking and the
+Model Registry, check data drift, gate promotion on policy, serve
+behind an authenticated API, and deploy with Docker, Kubernetes,
+Helm (including a canary track), and a Terraform skeleton for
+EKS-style infrastructure.
+
+The example model is a RandomForest on Iris — deliberately small so
+the platform around it is the point. Swap `src/domain/dataset.py`
+and `src/domain/model.py` for your data and model; drift checks,
+the promotion gate, serving, and deployment stay as they are.
+Everything is written from scratch with placeholder values — no real
+infrastructure, credentials, or production details.
 
 ## Use this template
 
@@ -67,6 +74,8 @@ a different version.
 │   │   └── training_service.py  # TrainingService: load, train, evaluate, track
 │   ├── infrastructure/     # adapters: every MLflow call lives here
 │   │   └── mlflow_tracker.py    # MlflowTracker: TrackingPort via MLflow
+│   ├── core/               # logging, auth/rate-limit, tracing
+│   ├── serving/            # FastAPI model-serving API
 │   ├── cli/                # entry points
 │   │   ├── train_cli.py    # `python -m src.cli.train_cli` (also: make train)
 │   │   └── predict_cli.py  # `python -m src.cli.predict_cli` (also: make predict)
@@ -76,7 +85,10 @@ a different version.
 │   └── test_predict.py     # pytest tests: predict CLI (no MLflow needed)
 ├── .github/workflows/
 │   └── ci.yml              # GitHub Actions CI: lint + tests on push/PR
-├── charts/ml-service/      # Helm chart skeleton for a model-serving container
+├── charts/ml-service/      # Helm chart: ingress, HPA, monitoring, canary
+├── k8s/                    # raw manifests + PrometheusRule
+├── monitoring/             # Grafana dashboard + alert rules
+├── Dockerfile              # multi-stage, non-root, pip-free runtime
 │   ├── Chart.yaml
 │   ├── values.yaml
 │   └── templates/          # deployment.yaml, service.yaml
@@ -110,11 +122,48 @@ writing one new adapter:
   together and parse arguments. `src/train.py` remains as a
   backwards-compatible alias, so `python -m src.train` still works.
 
+## Drift checks and the promotion gate
+
+Training compares the evaluation window against the training window
+per feature — PSI (population stability index) plus a two-sample
+Kolmogorov-Smirnov test — and logs `drift_report.json` to the run.
+A candidate is registered only when the promotion gate approves:
+accuracy and weighted-F1 floors, a per-class recall floor (a model
+that quietly stops predicting one class must not ship), no
+regression against the champion beyond tolerance, and no
+significant drift (PSI >= 0.25 with KS p < 0.05, so small-window
+noise does not block promotion). The decision, with a pass/fail
+line per check, is logged as `promotion_decision.txt`; a rejected
+candidate is still tracked, never registered.
+
+## Serving
+
+```bash
+pip install -r requirements.txt -r requirements-api.txt
+make train
+uvicorn src.serving.main:app --host 0.0.0.0 --port 8000
+curl -X POST localhost:8000/predict \
+  -H 'Content-Type: application/json' \
+  -d '{"rows": [[5.1, 3.5, 1.4, 0.2]]}'
+# {"predictions": [{"label": "setosa", "probabilities": {...}}]}
+```
+
+The API loads `MODEL_URI` (default `models:/iris-random-forest/latest`)
+from the registry. Set `API_KEYS` to require an `X-API-Key` header
+or Bearer token (`/health` and `/metrics` stay open); per-client
+rate limiting defaults to 60/min (`RATE_LIMIT_PER_MINUTE`).
+Prometheus metrics cover request rate by status, prediction
+latency, and predictions by class — dashboard and alert rules in
+`monitoring/`. Set `OTEL_EXPORTER_OTLP_ENDPOINT` for OpenTelemetry
+tracing. In Kubernetes, keys come from a Secret, never git.
+
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request: it
-installs Python 3.12, installs the requirements, runs `ruff check`
-on `src` and `tests`, and runs `pytest`.
+`.github/workflows/ci.yml` runs on every push and pull request:
+ruff + pytest, a Docker image build scanned with Trivy (fails on
+fixable HIGH/CRITICAL), Helm lint/template, and Terraform
+fmt/validate. `v*` tags publish the image to GHCR
+(`.github/workflows/release.yml`).
 
 Run the same checks locally:
 
@@ -123,16 +172,24 @@ make lint
 make test
 ```
 
-## Helm
+## Deploy
 
-The chart in `charts/ml-service/` deploys a generic model-serving
-container. Point `image.repository` / `image.tag` at your own image
-in `values.yaml`, then:
+Raw manifests in `k8s/` (ConfigMap, Deployment with probes and a
+hardened security context, Service, Ingress with cert-manager TLS,
+PrometheusRule) or the Helm chart in `charts/ml-service/`:
 
 ```bash
 helm template my-release charts/ml-service/
-helm install my-release charts/ml-service/
+helm install my-release charts/ml-service/ \
+  --set ingress.enabled=true --set apiKeysSecret=ml-service-secrets
 ```
+
+The chart includes HPA, ServiceMonitor, and PrometheusRule toggles
+plus a **canary track**: `canary.enabled=true` runs a second
+deployment on `canary.image.tag` behind the same Service, with
+traffic share set by the replica ratio. Watch error rate and
+latency; roll back with `canary.enabled=false` or `helm rollback`,
+promote by moving `image.tag` to the canary tag.
 
 ## Terraform
 

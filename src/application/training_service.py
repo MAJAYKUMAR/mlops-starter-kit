@@ -8,11 +8,14 @@ will do, which keeps the service unit-testable without a tracker.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 from src.application.ports import TrackingPort
+from src.application.promotion import evaluate_promotion
 from src.domain import (
     confusion_matrix_to_csv,
+    drift_report,
     evaluate_model,
     load_data,
     train_model,
@@ -75,7 +78,20 @@ class TrainingService:
                 "confusion_matrix.csv",
                 confusion_matrix_to_csv(metrics["confusion_matrix"]),
             )
+            # Drift of the evaluation window against the training
+            # window, and the promotion gate over both. A candidate
+            # that fails the gate is still tracked, never registered.
+            drift = drift_report(X_train, X_test)
+            decision = evaluate_promotion(metrics, drifted=drift.drifted)
+            self.tracker.log_artifact(
+                "drift_report.json", json.dumps(drift.to_dict(), indent=2)
+            )
+            self.tracker.log_artifact("promotion_decision.txt", str(decision))
+            metrics["drift"] = drift.to_dict()
+            metrics["promotion_approved"] = decision.approved
+
             model_uri = self.tracker.log_model(model, name="model")
-            self.tracker.register_model(model_uri, cfg.model_name)
+            if decision.approved:
+                self.tracker.register_model(model_uri, cfg.model_name)
 
         return metrics

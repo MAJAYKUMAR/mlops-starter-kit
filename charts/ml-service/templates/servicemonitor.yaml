@@ -1,0 +1,16 @@
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}-ml-service
+  labels:
+    {{- include "ml-service.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      app: ml-service
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+{{- end }}

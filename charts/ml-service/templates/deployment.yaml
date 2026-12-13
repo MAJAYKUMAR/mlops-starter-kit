@@ -1,29 +1,5 @@
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: {{ .Release.Name }}-ml-service
-  labels:
-    app: ml-service
-spec:
-  replicas: {{ .Values.replicaCount }}
-  selector:
-    matchLabels:
-      app: ml-service
-  template:
-    metadata:
-      labels:
-        app: ml-service
-    spec:
-      containers:
-        - name: ml-service
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          ports:
-            - containerPort: {{ .Values.service.port }}
-          env:
-            {{- range .Values.env }}
-            - name: {{ .name }}
-              value: {{ .value | quote }}
-            {{- end }}
-          resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+{{- include "ml-service.deployment" (dict "root" . "canary" false "replicas" .Values.replicaCount "tag" .Values.image.tag) }}
+{{- if .Values.canary.enabled }}
+---
+{{- include "ml-service.deployment" (dict "root" . "canary" true "replicas" .Values.canary.replicas "tag" .Values.canary.image.tag) }}
+{{- end }}

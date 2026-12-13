@@ -3,11 +3,12 @@ kind: Service
 metadata:
   name: {{ .Release.Name }}-ml-service
   labels:
-    app: ml-service
+    {{- include "ml-service.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.service.type }}
   selector:
     app: ml-service
   ports:
-    - port: {{ .Values.service.port }}
-      targetPort: {{ .Values.service.port }}
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: {{ .Values.service.targetPort }}

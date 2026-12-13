@@ -1,27 +1,58 @@
-# Default values for ml-service.
-# Override these in your own values file or with --set.
-
-replicaCount: 1
+replicaCount: 2
 
 image:
-  # Replace with your own model-serving image, e.g. your-registry/ml-service:1.0.0
-  repository: ml-service
+  repository: ghcr.io/majaykumar/mlops-starter-kit
   tag: latest
   pullPolicy: IfNotPresent
 
 service:
   type: ClusterIP
-  port: 8000
+  port: 80
+  targetPort: 8000
 
 resources:
   limits:
-    cpu: 500m
-    memory: 512Mi
+    cpu: "1"
+    memory: 1Gi
   requests:
     cpu: 250m
-    memory: 256Mi
+    memory: 512Mi
 
-# Optional environment variables passed to the container.
-env: []
-# - name: MODEL_NAME
-#   value: iris-random-forest
+config:
+  LOG_LEVEL: "INFO"
+  RATE_LIMIT_PER_MINUTE: "60"
+  MODEL_URI: "models:/iris-random-forest/latest"
+
+# Name of an existing Secret holding API_KEYS; never put keys here.
+apiKeysSecret: ""
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+ingress:
+  enabled: false
+  className: nginx
+  host: ml.example.com
+  clusterIssuer: letsencrypt-prod
+
+serviceMonitor:
+  enabled: false
+
+prometheusRule:
+  enabled: false
+  release: kube-prometheus-stack
+
+# Canary: a second deployment running canary.image.tag behind the
+# same Service. Traffic share follows the replica ratio
+# (canary.replicas / (replicaCount + canary.replicas)), so 1 canary
+# pod against 9 stable pods is roughly 10%. Watch error rate and
+# latency on the dashboard; roll back by setting canary.enabled
+# false (or helm rollback), promote by moving image.tag.
+canary:
+  enabled: false
+  replicas: 1
+  image:
+    tag: canary

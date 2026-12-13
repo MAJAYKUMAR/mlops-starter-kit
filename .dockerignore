@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+mlruns
+tests
+terraform
+charts
+k8s
+monitoring
+docs

@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ml-service-config
+  labels:
+    app: ml-service
+data:
+  LOG_LEVEL: "INFO"
+  RATE_LIMIT_PER_MINUTE: "60"
+  MODEL_URI: "models:/iris-random-forest/latest"
+  # MLFLOW_TRACKING_URI: "http://mlflow:5000"

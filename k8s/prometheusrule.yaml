@@ -1,0 +1,37 @@
+# Requires the Prometheus Operator (kube-prometheus-stack).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ml-service
+  labels:
+    app: ml-service
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: ml-service
+      rules:
+        - alert: MLHighErrorRate
+          expr: |
+            sum(rate(ml_requests_total{status="error"}[5m]))
+              / clamp_min(sum(rate(ml_requests_total[5m])), 0.001) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ML service error rate above 5% for 5 minutes"
+        - alert: MLPredictionLatencyHigh
+          expr: |
+            histogram_quantile(0.95,
+              sum(rate(ml_prediction_latency_seconds_bucket[5m])) by (le)) > 2
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "ML p95 prediction latency above 2s for 10 minutes"
+        - alert: MLServiceDown
+          expr: up{job=~".*ml-service.*"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ML service scrape target is down"
